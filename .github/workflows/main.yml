@@ -1,0 +1,711 @@
+name: Build CyberBot APK
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Generate Complete Android Project Files
+        run: |
+          mkdir -p app/src/main/java/com/example/cyberbot
+
+          cat << 'EOF' > settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "CyberBot"
+          include(":app")
+          EOF
+
+          cat << 'EOF' > build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.5.0" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+          cat << 'EOF' > app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.example.cyberbot"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.example.cyberbot"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              buildFeatures { compose = true }
+              composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.activity:activity-compose:1.9.0")
+              implementation(platform("androidx.compose:compose-bom:2024.06.00"))
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.material3:material3")
+              implementation("com.squareup.okhttp3:okhttp:4.12.0")
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://android.com">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+              <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+              <application
+                  android:allowBackup="true"
+                  android:label="CyberBot"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="landscape">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/cyberbot/MainActivity.kt
+          package com.example.cyberbot
+
+          import android.annotation.SuppressLint
+          import android.bluetooth.BluetoothAdapter
+          import android.bluetooth.BluetoothManager
+          import android.bluetooth.BluetoothSocket
+          import android.content.Context
+          import android.os.Bundle
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.compose.animation.core.*
+          import androidx.compose.foundation.Canvas
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.border
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.gestures.detectDragGestures
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.geometry.Size
+          import androidx.compose.ui.graphics.*
+          import androidx.compose.ui.graphics.drawscope.Stroke
+          import androidx.compose.ui.input.pointer.pointerInput
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontFamily
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.IntOffset
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.launch
+          import okhttp3.*
+          import java.io.OutputStream
+          import java.util.UUID
+          import kotlin.math.*
+          import kotlin.random.Random
+
+          enum class PanelWidgetType(val label: String) {
+              DRIVE_PAD("Car Drive Joystick"),
+              TURRET_CAM("Camera & Water Gun"),
+              LIVE_CODE("Live Code & Upload"),
+              LEARN_HUB("Learning Projects"),
+              CONNECT_HUB("Wi-Fi / Bluetooth")
+          }
+
+          data class GlassPanelConfig(
+              val id: String,
+              val type: PanelWidgetType,
+              val x: Float,
+              val y: Float,
+              val width: Float,
+              val height: Float,
+              val chamferTL: Float = 26f,
+              val chamferTR: Float = 10f,
+              val chamferBR: Float = 32f,
+              val chamferBL: Float = 10f,
+              val borderLayers: Int = 3,
+              val layerGap: Float = 6f,
+              val cutSeed: Int = 101,
+              val neonColor: Color = Color(0xFF00F5FF),
+              val lightIntensity: Float = 0.9f,
+              val glassAlpha: Float = 0.16f,
+              val glareIntensity: Float = 0.30f,
+              val shadowIntensity: Float = 0.55f
+          )
+
+          data class LearningProject(
+              val title: String,
+              val board: String,
+              val wiring: String,
+              val starterCode: String
+          )
+
+          class HardwareBridge {
+              private var btSocket: BluetoothSocket? = null
+              private var btOut: OutputStream? = null
+              private var wsClient: OkHttpClient? = null
+              private var webSocket: WebSocket? = null
+              var statusText by mutableStateOf("OFFLINE")
+              var lastLog by mutableStateOf("Ready.")
+
+              @SuppressLint("MissingPermission")
+              fun connectBluetooth(context: Context, query: String) {
+                  try {
+                      val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+                      val adapter: BluetoothAdapter? = mgr.adapter
+                      val dev = adapter?.bondedDevices?.firstOrNull {
+                          it.name?.contains(query, ignoreCase = true) == true
+                      } ?: adapter?.bondedDevices?.firstOrNull()
+                      if (dev == null) { statusText = "NO BT DEVICE"; return }
+                      val uuid = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+                      btSocket = dev.createRfcommSocketToServiceRecord(uuid)
+                      btSocket?.connect()
+                      btOut = btSocket?.outputStream
+                      statusText = "BT: ${dev.name}"
+                  } catch (e: Exception) {
+                      statusText = "BT ERR"
+                  }
+              }
+
+              fun connectWiFi(url: String) {
+                  try {
+                      wsClient = OkHttpClient()
+                      val req = Request.Builder().url(url).build()
+                      webSocket = wsClient?.newWebSocket(req, object : WebSocketListener() {
+                          override fun onOpen(ws: WebSocket, r: Response) { statusText = "WIFI ONLINE" }
+                          override fun onMessage(ws: WebSocket, text: String) { lastLog = text.take(50) }
+                          override fun onFailure(ws: WebSocket, t: Throwable, r: Response?) { statusText = "WIFI ERR" }
+                      })
+                  } catch (_: Exception) { statusText = "URL ERR" }
+              }
+
+              fun sendJson(payload: String) {
+                  lastLog = payload
+                  try { btOut?.write((payload + "\n").toByteArray()) } catch (_: Exception) {}
+                  try { webSocket?.send(payload) } catch (_: Exception) {}
+              }
+          }
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent { CyberControllerApp() }
+              }
+          }
+
+          fun buildChamferPath(size: Size, inset: Float, tl: Float, tr: Float, br: Float, bl: Float): Path {
+              val left = inset
+              val top = inset
+              val right = (size.width - inset).coerceAtLeast(left + 10f)
+              val bottom = (size.height - inset).coerceAtLeast(top + 10f)
+              val maxR = minOf((right - left) * 0.45f, (bottom - top) * 0.45f)
+              val cTL = tl.coerceIn(0f, maxR)
+              val cTR = tr.coerceIn(0f, maxR)
+              val cBR = br.coerceIn(0f, maxR)
+              val cBL = bl.coerceIn(0f, maxR)
+              return Path().apply {
+                  moveTo(left + cTL, top)
+                  lineTo(right - cTR, top)
+                  lineTo(right, top + cTR)
+                  lineTo(right, bottom - cBR)
+                  lineTo(right - cBR, bottom)
+                  lineTo(left + cBL, bottom)
+                  lineTo(left, bottom - cBL)
+                  lineTo(left, top + cTL)
+                  close()
+              }
+          }
+
+          @Composable
+          fun CyberControllerApp() {
+              val context = LocalContext.current
+              val scope = rememberCoroutineScope()
+              val bridge = remember { HardwareBridge() }
+              var isEditMode by remember { mutableStateOf(false) }
+              var selectedId by remember { mutableStateOf("p1") }
+              var activeBoard by remember { mutableStateOf("ESP32") }
+
+              val panels = remember {
+                  mutableStateListOf(
+                      GlassPanelConfig("p1", PanelWidgetType.DRIVE_PAD, 16f, 65f, 235f, 235f, borderLayers = 4, cutSeed = 14, neonColor = Color(0xFF00F5FF)),
+                      GlassPanelConfig("p2", PanelWidgetType.TURRET_CAM, 265f, 65f, 255f, 235f, borderLayers = 3, cutSeed = 77, neonColor = Color(0xFFFF007F)),
+                      GlassPanelConfig("p3", PanelWidgetType.LIVE_CODE, 535f, 65f, 255f, 235f, borderLayers = 5, cutSeed = 33, neonColor = Color(0xFF39FF14))
+                  )
+              }
+
+              val palette = listOf(Color(0xFF00F5FF), Color(0xFFFF007F), Color(0xFF39FF14), Color(0xFFFFB800), Color(0xFF9D00FF))
+
+              Box(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .background(Brush.radialGradient(listOf(Color(0xFF0F1929), Color(0xFF05080F)), radius = 1200f))
+              ) {
+                  Canvas(modifier = Modifier.fillMaxSize()) {
+                      val step = 48f
+                      var x = 0f
+                      while (x < size.width) { drawLine(Color(0xFF15253B), Offset(x, 0f), Offset(x, size.height), 1f); x += step }
+                      var y = 0f
+                      while (y < size.height) { drawLine(Color(0xFF15253B), Offset(0f, y), Offset(size.width, y), 1f); y += step }
+                  }
+
+                  panels.forEach { panel ->
+                      ChamferGlassPanel(
+                          config = panel,
+                          isEditMode = isEditMode,
+                          isSelected = panel.id == selectedId,
+                          onSelect = { selectedId = panel.id },
+                          onUpdate = { updated ->
+                              val idx = panels.indexOfFirst { it.id == panel.id }
+                              if (idx >= 0) panels[idx] = updated
+                          }
+                      ) {
+                          when (panel.type) {
+                              PanelWidgetType.DRIVE_PAD -> DriveJoystickContent(activeBoard, bridge)
+                              PanelWidgetType.TURRET_CAM -> TurretAndGunContent(activeBoard, bridge)
+                              PanelWidgetType.LIVE_CODE -> LiveCodeEditorContent(activeBoard, bridge)
+                              PanelWidgetType.LEARN_HUB -> LearningProjectsContent(activeBoard) { code ->
+                                  bridge.sendJson("""{"board":"$activeBoard","mode":"exec","script":${quoteJson(code)}}""")
+                              }
+                              PanelWidgetType.CONNECT_HUB -> ConnectionPanelContent(context, bridge, scope)
+                          }
+                      }
+                  }
+
+                  Row(
+                      modifier = Modifier.fillMaxWidth().background(Color(0xCC070D17)).padding(horizontal = 10.dp, vertical = 6.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.SpaceBetween
+                  ) {
+                      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                          listOf("UNO R3", "ESP32", "RPi").forEach { board ->
+                              val active = activeBoard == board
+                              Text(
+                                  text = board,
+                                  color = if (active) Color.Black else Color(0xFF00F5FF),
+                                  fontSize = 11.sp,
+                                  fontWeight = FontWeight.Bold,
+                                  modifier = Modifier
+                                      .background(if (active) Color(0xFF00F5FF) else Color(0xFF102035))
+                                      .clickable { activeBoard = board }
+                                      .padding(horizontal = 8.dp, vertical = 4.dp)
+                              )
+                          }
+                          Text(bridge.statusText, color = Color(0xFF39FF14), fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                      }
+
+                      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                          HudChip("+ Glass") {
+                              val nextType = PanelWidgetType.values()[panels.size % PanelWidgetType.values().size]
+                              val newId = "p${System.currentTimeMillis() % 10000}"
+                              panels.add(
+                                  GlassPanelConfig(
+                                      id = newId,
+                                      type = nextType,
+                                      x = 50f + (panels.size * 22f) % 180f,
+                                      y = 75f,
+                                      width = 245f,
+                                      height = 230f,
+                                      borderLayers = Random.nextInt(1, 6),
+                                      cutSeed = Random.nextInt(1, 999),
+                                      neonColor = palette[panels.size % palette.size]
+                                  )
+                              )
+                              selectedId = newId
+                          }
+                          HudChip(if (isEditMode) "DONE" else "EDIT GLASS", highlight = isEditMode) { isEditMode = !isEditMode }
+                      }
+                  }
+
+                  if (isEditMode) {
+                      val selected = panels.firstOrNull { it.id == selectedId }
+                      if (selected != null) {
+                          GlassCustomizerBar(
+                              panel = selected,
+                              palette = palette,
+                              onUpdate = { updated ->
+                                  val idx = panels.indexOfFirst { it.id == selected.id }
+                                  if (idx >= 0) panels[idx] = updated
+                              },
+                              onDelete = {
+                                  if (panels.size > 1) {
+                                      panels.removeAll { it.id == selected.id }
+                                      selectedId = panels.first().id
+                                  }
+                              },
+                              modifier = Modifier.align(Alignment.BottomCenter)
+                          )
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun HudChip(label: String, highlight: Boolean = false, onClick: () -> Unit) {
+              Text(
+                  text = label,
+                  color = if (highlight) Color.Black else Color.White,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Bold,
+                  modifier = Modifier
+                      .border(1.dp, Color(0xFF00F5FF))
+                      .background(if (highlight) Color(0xFF00F5FF) else Color(0xFF0E1D30))
+                      .clickable { onClick() }
+                      .padding(horizontal = 9.dp, vertical = 4.dp)
+              )
+          }
+
+          @Composable
+          fun ChamferGlassPanel(
+              config: GlassPanelConfig,
+              isEditMode: Boolean,
+              isSelected: Boolean,
+              onSelect: () -> Unit,
+              onUpdate: (GlassPanelConfig) -> Unit,
+              content: @Composable BoxScope.() -> Unit
+          ) {
+              val inf = rememberInfiniteTransition(label = "pulse")
+              val flow by inf.animateFloat(0f, 1f, infiniteRepeatable(tween(2800, easing = LinearEasing)), label = "flow")
+
+              Box(
+                  modifier = Modifier
+                      .offset { IntOffset(config.x.roundToInt(), config.y.roundToInt()) }
+                      .size(config.width.dp, config.height.dp)
+                      .then(
+                          if (isEditMode) {
+                              Modifier.clickable { onSelect() }.pointerInput(config.id) {
+                                  detectDragGestures { change, drag ->
+                                      change.consume(); onSelect()
+                                      onUpdate(config.copy(x = config.x + drag.x, y = config.y + drag.y))
+                                  }
+                              }
+                          } else Modifier
+                      )
+              ) {
+                  Canvas(modifier = Modifier.fillMaxSize()) {
+                      if (config.shadowIntensity > 0.05f) {
+                          val sp = buildChamferPath(size, -4f, config.chamferTL + 4f, config.chamferTR + 4f, config.chamferBR + 4f, config.chamferBL + 4f)
+                          drawPath(sp, Color.Black.copy(alpha = config.shadowIntensity * 0.75f), style = Stroke(14f))
+                      }
+                      val gp = buildChamferPath(size, 0f, config.chamferTL, config.chamferTR, config.chamferBR, config.chamferBL)
+                      drawPath(
+                          gp,
+                          Brush.linearGradient(
+                              listOf(
+                                  config.neonColor.copy(alpha = config.glassAlpha * 0.5f),
+                                  Color(0xFF09111E).copy(alpha = (config.glassAlpha + 0.35f).coerceIn(0.15f, 0.92f)),
+                                  config.neonColor.copy(alpha = config.glassAlpha * 0.25f)
+                              ),
+                              Offset.Zero,
+                              Offset(size.width, size.height)
+                          )
+                      )
+                      if (config.glareIntensity > 0.02f) {
+                          drawPath(
+                              gp,
+                              Brush.linearGradient(
+                                  0.0f to Color.Transparent,
+                                  0.42f to Color.White.copy(alpha = config.glareIntensity * 0.26f),
+                                  0.50f to Color.White.copy(alpha = config.glareIntensity * 0.06f),
+                                  1.0f to Color.Transparent,
+                                  start = Offset(0f, size.height * 0.15f),
+                                  end = Offset(size.width, size.height * 0.85f)
+                              )
+                          )
+                      }
+                      val layers = config.borderLayers.coerceIn(1, 5)
+                      val rng = Random(config.cutSeed)
+                      val pm = PathMeasure()
+                      for (layer in 0 until layers) {
+                          val inset = layer * config.layerGap
+                          val f = (1f - layer * 0.08f).coerceAtLeast(0.15f)
+                          val p = buildChamferPath(size, inset, config.chamferTL * f, config.chamferTR * f, config.chamferBR * f, config.chamferBL * f)
+                          pm.setPath(p, true)
+                          val len = pm.length
+                          if (len <= 0f) continue
+                          var cursor = rng.nextFloat() * (len * 0.14f)
+                          while (cursor < len) {
+                              val segLen = len * (0.10f + rng.nextFloat() * 0.24f)
+                              val gapLen = len * (0.04f + rng.nextFloat() * 0.09f)
+                              val end = (cursor + segLen).coerceAtMost(len)
+                              val segPath = Path()
+                              pm.getSegment(cursor, end, segPath, true)
+                              val ratio = ((cursor + end) * 0.5f) / len
+                              val waveDist = abs(((ratio - flow + 1.5f) % 1f) - 0.5f)
+                              val pulse = (1f - (waveDist * 3.8f).coerceIn(0f, 1f))
+                              val alpha = (config.lightIntensity * (0.28f + 0.72f * pulse)).coerceIn(0.04f, 1f)
+                              drawPath(segPath, config.neonColor.copy(alpha = alpha * 0.35f), style = Stroke((7f - layer).coerceAtLeast(2f)))
+                              drawPath(segPath, config.neonColor.copy(alpha = alpha), style = Stroke(if (layer == 0) 2.4f else 1.4f))
+                              cursor = end + gapLen
+                          }
+                      }
+                  }
+                  val pad = (config.borderLayers * config.layerGap * 0.45f + 10f).dp
+                  Box(modifier = Modifier.fillMaxSize().padding(pad)) { content() }
+
+                  if (isEditMode) {
+                      Box(
+                          modifier = Modifier
+                              .align(Alignment.BottomEnd)
+                              .size(26.dp)
+                              .background(if (isSelected) Color.White else config.neonColor)
+                              .pointerInput(config.id) {
+                                  detectDragGestures { change, drag ->
+                                      change.consume(); onSelect()
+                                      onUpdate(config.copy(width = (config.width + drag.x).coerceIn(160f, 650f), height = (config.height + drag.y).coerceIn(150f, 450f)))
+                                  }
+                              },
+                          contentAlignment = Alignment.Center
+                      ) { Text("↘", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
+                  }
+              }
+          }
+
+          @Composable
+          fun DriveJoystickContent(board: String, bridge: HardwareBridge) {
+              var knob by remember { mutableStateOf(Offset.Zero) }
+              var dir by remember { mutableStateOf("STOP") }
+              Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxSize()) {
+                  Text("DRIVE: $dir", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                  Spacer(Modifier.height(6.dp))
+                  Box(
+                      modifier = Modifier.size(130.dp).pointerInput(board) {
+                          detectDragGestures(
+                              onDragEnd = { knob = Offset.Zero; dir = "STOP"; bridge.sendJson("""{"board":"$board","cmd":"drive","x":0,"y":0}""") },
+                              onDrag = { change, drag ->
+                                  change.consume()
+                                  val maxR = 46f
+                                  val next = knob + drag
+                                  val dist = hypot(next.x, next.y)
+                                  knob = if (dist > maxR) { val a = atan2(next.y, next.x); Offset(cos(a) * maxR, sin(a) * maxR) } else next
+                                  val nx = ((knob.x / maxR) * 255).roundToInt()
+                                  val ny = ((-knob.y / maxR) * 255).roundToInt()
+                                  dir = when {
+                                      abs(ny) > abs(nx) && ny > 40 -> "FWD ($ny)"
+                                      abs(ny) > abs(nx) && ny < -40 -> "REV ($ny)"
+                                      nx > 40 -> "RIGHT ($nx)"
+                                      nx < -40 -> "LEFT ($nx)"
+                                      else -> "STOP"
+                                  }
+                                  bridge.sendJson("""{"board":"$board","cmd":"drive","x":$nx,"y":$ny}""")
+                              }
+                          )
+                      },
+                      contentAlignment = Alignment.Center
+                  ) {
+                      Canvas(modifier = Modifier.fillMaxSize()) {
+                          drawCircle(Color(0x4400F5FF), radius = size.minDimension / 2f, style = Stroke(2f))
+                          drawCircle(Color(0xFF00F5FF), radius = 21f, center = center + knob)
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun TurretAndGunContent(board: String, bridge: HardwareBridge) {
+              var pan by remember { mutableFloatStateOf(90f) }
+              var tilt by remember { mutableFloatStateOf(90f) }
+              var firing by remember { mutableStateOf(false) }
+              Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                  Text("CAMERA & WATER GUN", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                  Column {
+                      Text("Cam Pan: ${pan.roundToInt()}°", color = Color(0xFFCCCCCC), fontSize = 10.sp)
+                      Slider(value = pan, onValueChange = { pan = it; bridge.sendJson("""{"board":"$board","cmd":"servo","pan":${pan.roundToInt()},"tilt":${tilt.roundToInt()}}""") }, valueRange = 0f..180f, modifier = Modifier.height(24.dp))
+                      Text("Cam Tilt: ${tilt.roundToInt()}°", color = Color(0xFFCCCCCC), fontSize = 10.sp)
+                      Slider(value = tilt, onValueChange = { tilt = it; bridge.sendJson("""{"board":"$board","cmd":"servo","pan":${pan.roundToInt()},"tilt":${tilt.roundToInt()}}""") }, valueRange = 0f..180f, modifier = Modifier.height(24.dp))
+                  }
+                  Button(
+                      onClick = { firing = !firing; bridge.sendJson("""{"board":"$board","cmd":"water_gun","fire":${if (firing) 1 else 0}}""") },
+                      colors = ButtonDefaults.buttonColors(containerColor = if (firing) Color(0xFFFF0044) else Color(0xFF14324A)),
+                      modifier = Modifier.fillMaxWidth().height(32.dp)
+                  ) { Text(if (firing) "FIRING WATER!" else "FIRE WATER GUN", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+              }
+          }
+
+          @Composable
+          fun LiveCodeEditorContent(board: String, bridge: HardwareBridge) {
+              var codeText by remember {
+                  mutableStateOf(
+                      if (board == "UNO R3") "FORWARD(200);\nDELAY(1000);\nFIRE(1);\nTURN_LEFT(180);"
+                      else "def run(bot):\n  bot.forward(200)\n  bot.cam(90, 110)\n  bot.fire(True)"
+                  )
+              }
+              Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                      Text("LIVE CODE ($board)", color = Color(0xFF39FF14), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                      Text(
+                          "RUN ▶", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                          modifier = Modifier.background(Color(0xFF39FF14)).clickable {
+                              bridge.sendJson("""{"board":"$board","mode":"exec","script":${quoteJson(codeText)}}""")
+                          }.padding(horizontal = 8.dp, vertical = 2.dp)
+                      )
+                  }
+                  OutlinedTextField(
+                      value = codeText,
+                      onValueChange = { codeText = it },
+                      textStyle = LocalTextStyle.current.copy(color = Color(0xFFE0FFE0), fontSize = 10.sp, fontFamily = FontFamily.Monospace),
+                      modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 4.dp)
+                  )
+                  Text("OUT: ${bridge.lastLog}", color = Color(0xFF88CCFF), fontSize = 9.sp, maxLines = 1, fontFamily = FontFamily.Monospace)
+              }
+          }
+
+          @Composable
+          fun LearningProjectsContent(board: String, onLoadCode: (String) -> Unit) {
+              val projects = remember {
+                  listOf(
+                      LearningProject("4WD Bluetooth Car", "UNO R3", "HC-05 TX->D0, RX->D1 | L298N D5,D6,D9,D10", "FORWARD(220);\nDELAY(800);\nTURN_RIGHT(200);"),
+                      LearningProject("Wi-Fi Water Turret", "ESP32", "Pan->GPIO13, Tilt->GPIO14, Pump->GPIO27", "bot.cam(120, 80)\nbot.fire(True)\ntime.sleep(0.5)\nbot.fire(False)"),
+                      LearningProject("Pi Patrol Rover", "RPi", "PCA9685 I2C SDA/SCL | Motor HAT", "while True:\n  bot.scan_camera()\n  bot.patrol_step()")
+                  )
+              }
+              Column(modifier = Modifier.fillMaxSize()) {
+                  Text("LEARNING HUB", color = Color(0xFFFFB800), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                  LazyColumn(modifier = Modifier.fillMaxSize()) {
+                      items(projects) { proj ->
+                          Column(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).background(Color(0x33FFFFFF)).padding(5.dp)) {
+                              Text("${proj.title} [${proj.board}]", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                              Text(proj.wiring, color = Color(0xFFCCCCCC), fontSize = 9.sp)
+                              Text(
+                                  "UPLOAD CODE", color = Color(0xFF00F5FF), fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                                  modifier = Modifier.padding(top = 2.dp).clickable { onLoadCode(proj.starterCode) }
+                              )
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun ConnectionPanelContent(context: Context, bridge: HardwareBridge, scope: kotlinx.coroutines.CoroutineScope) {
+              var wsUrl by remember { mutableStateOf("ws://192.168.4.1:81") }
+              Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Text("CONNECT BOARD", color = Color(0xFF00F5FF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                  OutlinedTextField(
+                      value = wsUrl, onValueChange = { wsUrl = it }, singleLine = true,
+                      textStyle = LocalTextStyle.current.copy(color = Color.White, fontSize = 10.sp),
+                      modifier = Modifier.fillMaxWidth().height(44.dp)
+                  )
+                  Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                      Button(onClick = { bridge.connectWiFi(wsUrl) }, modifier = Modifier.weight(1f).height(30.dp)) { Text("Wi-Fi", fontSize = 10.sp) }
+                      Button(onClick = { scope.launch(Dispatchers.IO) { bridge.connectBluetooth(context, "HC-05") } }, modifier = Modifier.weight(1f).height(30.dp)) { Text("BT Pair", fontSize = 10.sp) }
+                  }
+              }
+          }
+
+          @Composable
+          fun GlassCustomizerBar(
+              panel: GlassPanelConfig,
+              palette: List<Color>,
+              onUpdate: (GlassPanelConfig) -> Unit,
+              onDelete: () -> Unit,
+              modifier: Modifier = Modifier
+          ) {
+              Column(
+                  modifier = modifier.fillMaxWidth().background(Color(0xEE060B14)).border(1.dp, panel.neonColor).padding(8.dp).verticalScroll(rememberScrollState())
+              ) {
+                  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                      Text("EDIT: ${panel.type.label}", color = panel.neonColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                      Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                          palette.forEach { c ->
+                              Box(
+                                  modifier = Modifier.size(16.dp).background(c, CircleShape)
+                                      .border(if (panel.neonColor == c) 2.dp else 0.dp, Color.White, CircleShape)
+                                      .clickable { onUpdate(panel.copy(neonColor = c)) }
+                              )
+                          }
+                          Text("RE-CUT", color = Color.Black, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                              modifier = Modifier.background(panel.neonColor).clickable { onUpdate(panel.copy(cutSeed = Random.nextInt(1, 9999))) }.padding(horizontal = 5.dp, vertical = 2.dp))
+                          Text("WIDGET", color = Color.White, fontSize = 9.sp,
+                              modifier = Modifier.border(1.dp, Color.Gray).clickable {
+                                  val next = PanelWidgetType.values()[(panel.type.ordinal + 1) % PanelWidgetType.values().size]
+                                  onUpdate(panel.copy(type = next))
+                              }.padding(horizontal = 5.dp, vertical = 2.dp))
+                          Text("X", color = Color.Red, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onDelete() }.padding(horizontal = 4.dp))
+                      }
+                  }
+                  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      Column(Modifier.weight(1f)) {
+                          Text("Layers: ${panel.borderLayers}", color = Color.White, fontSize = 9.sp)
+                          Slider(value = panel.borderLayers.toFloat(), onValueChange = { onUpdate(panel.copy(borderLayers = it.roundToInt().coerceIn(1, 5))) }, valueRange = 1f..5f, steps = 3, modifier = Modifier.height(20.dp))
+                      }
+                      Column(Modifier.weight(1f)) {
+                          Text("Light: ${(panel.lightIntensity * 100).roundToInt()}%", color = Color.White, fontSize = 9.sp)
+                          Slider(value = panel.lightIntensity, onValueChange = { onUpdate(panel.copy(lightIntensity = it)) }, valueRange = 0.05f..1f, modifier = Modifier.height(20.dp))
+                      }
+                      Column(Modifier.weight(1f)) {
+                          Text("Glare: ${(panel.glareIntensity * 100).roundToInt()}%", color = Color.White, fontSize = 9.sp)
+                          Slider(value = panel.glareIntensity, onValueChange = { onUpdate(panel.copy(glareIntensity = it)) }, valueRange = 0f..1f, modifier = Modifier.height(20.dp))
+                      }
+                      Column(Modifier.weight(1f)) {
+                          Text("Chamfer: ${panel.chamferTL.roundToInt()}", color = Color.White, fontSize = 9.sp)
+                          Slider(value = panel.chamferTL, onValueChange = { onUpdate(panel.copy(chamferTL = it, chamferBR = it * 1.2f)) }, valueRange = 0f..65f, modifier = Modifier.height(20.dp))
+                      }
+                  }
+              }
+          }
+
+          fun quoteJson(raw: String): String = "\"" + raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
+          EOF
+
+      - name: Compile Debug APK
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CyberBot-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
