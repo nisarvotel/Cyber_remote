@@ -695,6 +695,7 @@ jobs:
           fun quoteJson(raw: String): String = "\"" + raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
           EOF
 
+          chmod +x /opt/gradle/gradle-8.7/bin/gradle
           /opt/gradle/gradle-8.7/bin/gradle assembleDebug
 
       - name: Upload APK
