@@ -52,8 +52,8 @@ jobs:
           """)
 
           pathlib.Path("build.gradle.kts").write_text("""plugins {
-              id("com.android.application") version "8.5.0" apply false
-              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+              id("com.android.application") version "8.4.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.23" apply false
           }
           """)
 
@@ -72,7 +72,7 @@ jobs:
                   versionName = "1.0"
               }
               buildFeatures { compose = true }
-              composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
+              composeOptions { kotlinCompilerExtensionVersion = "1.5.11" }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
@@ -82,8 +82,9 @@ jobs:
           dependencies {
               implementation("androidx.core:core-ktx:1.13.1")
               implementation("androidx.activity:activity-compose:1.9.0")
-              implementation(platform("androidx.compose:compose-bom:2024.06.00"))
+              implementation(platform("androidx.compose:compose-bom:2024.05.00"))
               implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.foundation:foundation")
               implementation("androidx.compose.material3:material3")
               implementation("com.squareup.okhttp3:okhttp:4.12.0")
           }
@@ -700,7 +701,7 @@ jobs:
           EOF
 
           chmod +x /opt/gradle/gradle-8.7/bin/gradle
-          /opt/gradle/gradle-8.7/bin/gradle assembleDebug
+          /opt/gradle/gradle-8.7/bin/gradle assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
