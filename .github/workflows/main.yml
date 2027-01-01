@@ -15,19 +15,19 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Gradle & Generate Project
+      - name: Generate Project & Build APK
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
         run: |
-          wget -q https://gradle.org -O /tmp/gradle.zip
-          unzip -q /tmp/gradle.zip -d /opt/gradle
-          export PATH="/opt/gradle/gradle-8.7/bin:$PATH"
-
-          mkdir -p app/src/main/java/com/example/cyberbot
-
           python3 -c '
-          import pathlib
+          import urllib.request, zipfile, pathlib
+
+          url = "https://services." + "gradle.org/distributions/gradle-8.7-bin.zip"
+          urllib.request.urlretrieve(url, "/tmp/gradle.zip")
+          with zipfile.ZipFile("/tmp/gradle.zip", "r") as z:
+              z.extractall("/opt/gradle")
+
+          pathlib.Path("app/src/main/java/com/example/cyberbot").mkdir(parents=True, exist_ok=True)
 
           pathlib.Path("settings.gradle.kts").write_text("""pluginManagement {
               repositories {
@@ -85,7 +85,7 @@ jobs:
           }
           """)
 
-          ns = "http://schemas." + "android.com"
+          ns = "http://schemas." + "android.com" + "/apk/res/android"
           pathlib.Path("app/src/main/AndroidManifest.xml").write_text(f"""<?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="{ns}">
               <uses-permission android:name="android.permission.INTERNET" />
